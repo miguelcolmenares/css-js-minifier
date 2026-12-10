@@ -1,8 +1,8 @@
 # Husky pre-push hook — refuse to push release tags from a local machine.
 #
 # Why: the release flow requires tags to be created from inside the
-# `Build & Release` workflow, after the preflight (which includes
-# `vsce verify-pat`) has succeeded. A hand-pushed `v*` tag would bypass
+# `Build & Release` workflow, after the preflight (which checks that the
+# Marketplace trusted publishing policy accepts the workflow) has succeeded. A hand-pushed `v*` tag would bypass
 # that safety net and, because the repo's ruleset makes tags immutable,
 # could burn a version number if the workflow later refused to publish.
 #
@@ -21,14 +21,13 @@ while read -r local_ref _local_sha remote_ref _remote_sha; do
 ❌ Refusing to push $remote_ref from a local machine.
 
 Release tags (v*) must be created by the 'Build & Release' workflow, not
-by hand. Manual tag pushes bypass the VSCE_PAT preflight and, because
+by hand. Manual tag pushes bypass the Marketplace policy preflight and, because
 the repository ruleset makes tags immutable, can burn a version number
 if the Marketplace publish later fails.
 
 To cut a release:
   1. Merge the version bump PR to master.
-  2. Verify the PAT: gh workflow run verify-marketplace-auth.yml
-  3. Dispatch the release: gh workflow run release.yml -f version=X.Y.Z
+  2. Dispatch the release: gh workflow run release.yml -f version=X.Y.Z
 
 See .github/instructions/publish-update-extension.instructions.md for
 the full runbook.

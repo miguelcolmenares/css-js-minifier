@@ -27,12 +27,11 @@ If any instruction here contradicts something you found in the codebase, the cod
 ```text
 1. PR bumps package.json + CHANGELOG.md            (contributor / maintainer)
 2. PR is squash-merged to master                   (maintainer)
-3. Optional: gh workflow run verify-marketplace-auth.yml   (maintainer)
-4. gh workflow run release.yml -f version=X.Y.Z    (maintainer)
-   ├─ preflight       — version match, changelog present, tag unused, VSCE_PAT valid
+3. gh workflow run release.yml -f version=X.Y.Z    (maintainer)
+   ├─ preflight       — version match, changelog present, tag unused, Marketplace accepts this workflow (OIDC)
    ├─ build matrix    — 8 targets, .vsix per target, activation smoke test
    ├─ tag-and-release — annotated tag pushed, GitHub Release with .vsix assets
-   ├─ publish         — vsce publish --packagePath dist/*.vsix            (VS Code Marketplace)
+   ├─ publish         — vsce publish --oidc --packagePath dist/*.vsix     (VS Code Marketplace)
    └─ publish-openvsx — dispatches publish-openvsx.yml, which runs ovsx publish (Open VSX, OIDC)
 ```
 
@@ -47,28 +46,30 @@ If any instruction here contradicts something you found in the codebase, the cod
 Two invariants are enforced by external systems and drive every decision:
 
 1. **Tag immutability.** The repository ruleset on `refs/tags/v*` blocks `deletion` and `non_fast_forward`. A pushed `v1.x.y` cannot be moved, deleted, or overwritten — ever.
-2. **`VSCE_PAT` expires.** Azure DevOps PATs live at most one year. If the token expires between releases, we must catch it **before** creating a tag on GitHub, otherwise the tag becomes an orphan (exists on GitHub, missing on Marketplace, and unfixable because of #1).
+2. **The Marketplace trusted publishing policy can change without a commit to blame.** If it is deleted, or stops naming this repository and `release.yml`, we must catch it **before** creating a tag on GitHub, otherwise the tag becomes an orphan (exists on GitHub, missing on Marketplace, and unfixable because of #1).
 
-The preflight-first release workflow gives us: if the PAT is broken, nothing gets created anywhere; if the PAT is fine, the tag is created and immediately published, in one atomic-ish sequence.
+The preflight-first release workflow gives us: if the policy is broken, nothing gets created anywhere; if it is fine, the tag is created and immediately published, in one atomic-ish sequence.
 
-> **⚠️ Hard deadline: 2026-12-01 — Global PATs are being retired by Microsoft.** Our `VSCE_PAT` is scoped as *All accessible organizations* (required for Marketplace lookups), which makes it a global PAT. Per [Retirement of Global Personal Access Tokens in Azure DevOps](https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops/), **every global PAT stops working on 2026-12-01** regardless of its own expiration date. Migration to Microsoft Entra ID federated authentication (`azure/login@v2` + `vsce publish --azure-credential`) is tracked in issue [#180](https://github.com/miguelcolmenares/css-js-minifier/issues/180). Until that ships, the preflight guard is what protects us: on 2026-12-01 the `vsce verify-pat` step will start failing and the workflow will refuse to create any tag — no orphan releases, but also no publishing until we finish the Entra migration.
+**The Marketplace publish uses trusted publishing, with no stored token.** `vsce publish --oidc` gets a GitHub OIDC token for the audience `marketplace.visualstudio.com` and exchanges it for a credential that lives up to 15 minutes. It replaced the `VSCE_PAT` secret, because Microsoft retired global Azure DevOps PATs on 2026-12-01 (issue [#180](https://github.com/miguelcolmenares/css-js-minifier/issues/180)). `vsce verify-pat` has no OIDC mode, so the preflight does the token exchange itself and stops before any upload.
+
+**`release.yml` must keep its file name.** The policy registered on the `miguel-colmenares` publisher (Trusted Publishing tab) names the repository `miguelcolmenares/css-js-minifier` and the workflow `release.yml`. Renaming the file, or moving the `publish` job into another workflow, breaks publishing until a new policy is created. Both `preflight` and `publish` need `id-token: write`.
 
 ### What to check before dispatching a release
 
 - `package.json` on `master` has the intended version.
 - `CHANGELOG.md` has a heading matching `^## \[X.Y.Z\]`.
 - The tag `vX.Y.Z` does not already exist on `origin` (workflow will refuse otherwise).
-- `VSCE_PAT` is configured as a repository secret with `Marketplace (Manage)` scope for publisher `miguel-colmenares`.
+- The Trusted Publishing tab of the `miguel-colmenares` publisher has a policy for `miguelcolmenares/css-js-minifier` and `release.yml`. No repository secret is needed.
 - Open VSX needs **no secret**: the `miguel-colmenares` namespace is verified, the Eclipse Publisher Agreement is signed, and a trusted publisher for `publish-openvsx.yml` is registered, so the publish authenticates with OIDC. Nothing about it is checked in `preflight` because there is no credential to check; a failure there happens after the tag exists and is retried by dispatching `publish-openvsx.yml` again. To confirm the registry side at any time: `curl -s https://open-vsx.org/api/miguel-colmenares | jq '.verified'` returns `true`.
 
-The workflow re-checks all four in its `preflight` job, so you can't accidentally skip them.
+The workflow re-checks the first four in its `preflight` job (the policy through the OIDC token exchange), so you can't accidentally skip them.
 
 ### Explicit anti-patterns
 
-- ❌ Do **not** run `vsce publish` locally except in the emergency-fallback scenario documented in `publish-update-extension.instructions.md` (workflow publish step failed AND cannot be re-run).
+- ❌ Do **not** run `vsce publish` locally. Marketplace trusted publishing works only from GitHub Actions, and no local route is documented or tested (see "Publish again after a failed publish step" in `publish-update-extension.instructions.md`).
 - ❌ Do **not** run `ovsx publish` locally. If `publish-openvsx` fails, fix the cause and dispatch `publish-openvsx.yml` for the same version; it skips targets that are already published. A local publish would also need a token, which is exactly what trusted publishing removed.
 - ❌ Do **not** set `OVSX_PAT` anywhere in `publish-openvsx.yml`. `ovsx` reads that variable itself and a token takes precedence over trusted publishing, so one left in the environment silently disables OIDC.
-- ❌ If the tag-and-release job succeeds but publish fails, re-running the publish job is the first recovery step. If the job cannot be re-run, follow the emergency-fallback in `publish-update-extension.instructions.md`. Do NOT create a new tag for the same version.
+- ❌ If the tag-and-release job succeeds but publish fails, re-running the failed job in the Actions tab is the first recovery step (not tested yet with trusted publishing, see `publish-update-extension.instructions.md`). Do NOT create a new tag for the same version.
 - ❌ Do **not** push tags manually. `pre-push` will block you.
 - ❌ Do **not** try to delete or re-tag a `v*` — the ruleset blocks it and the fix is always "bump to the next version".
 - ❌ Do **not** add a `push: tags: v*` trigger back to `release.yml`. It defeats the purpose of preflight-gated tag creation.
@@ -344,9 +345,7 @@ Short version:
 
 ```bash
 # 1. Bump + changelog PR, get merged.
-# 2. (Optional) Verify PAT.
-gh workflow run verify-marketplace-auth.yml
-# 3. Dispatch release.
+# 2. Dispatch release. The preflight checks the Marketplace policy.
 gh workflow run release.yml -f version=X.Y.Z
 ```
 
@@ -368,8 +367,8 @@ gh workflow run release.yml -f version=X.Y.Z
 
 - **Never guess at a version number.** Read `package.json`.
 - **Never guess at a translation key.** Read the corresponding `.json` bundle.
-- **Never introduce a shortcut that bypasses the release preflight.** The preflight exists because tag immutability + PAT expiration are a real footgun combination.
-- **Never commit / push secrets.** `VSCE_PAT` lives only in GitHub Secrets and (temporarily) in the maintainer's password manager.
+- **Never introduce a shortcut that bypasses the release preflight.** The preflight exists because tag immutability + a changed or deleted Marketplace policy are a real footgun combination.
+- **Never commit / push secrets.** There is no publishing token to protect: Marketplace and Open VSX both use trusted publishing (OIDC).
 
 ---
 

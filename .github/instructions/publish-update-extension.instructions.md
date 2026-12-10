@@ -14,31 +14,32 @@ Two hard constraints shape everything below:
 
 1. **Tag immutability.** The repository ruleset on `refs/tags/v*` blocks deletion and force-push. Once a `v1.x.y` tag exists it is permanent, and any release tied to it is permanent too. This is a feature (immutable audit trail), but it means a mistake that pushes a bad tag burns that version number forever.
 
-2. **VSCE_PAT expires.** Azure DevOps PATs have a maximum lifespan of one year. If the PAT expires between two releases and nobody notices, a naïve "push tag → workflow publishes" flow would burn the tag on GitHub while failing to reach the Marketplace, leaving the two out of sync.
+2. **The Marketplace policy can change without a commit to blame.** Publishing uses Marketplace trusted publishing. If the policy on the publisher is deleted, or no longer names this repository and workflow file, and nobody notices, a naïve "push tag → workflow publishes" flow would burn the tag on GitHub while failing to reach the Marketplace, leaving the two out of sync.
 
-The preflight-first workflow solves both: the tag is created **from inside** the workflow, and only **after** `vsce verify-pat` confirms the PAT is still valid and correctly scoped. If the PAT is broken, nothing gets created on GitHub, no version is burned, and the maintainer can rotate the PAT and re-run the workflow with the same version number.
+The preflight-first workflow solves both: the tag is created **from inside** the workflow, and only **after** the preflight confirms that the Marketplace still accepts this workflow. If the policy is broken, nothing gets created on GitHub, no version is burned, and the maintainer can repair the policy and re-run the workflow with the same version number.
 
 ## Prerequisites (one-time setup)
 
-### 1. `VSCE_PAT` repository secret
+### 1. Marketplace: trusted publishing
 
-> **⚠️ Hard deadline: 2026-12-01.** Microsoft is retiring global PATs on this date — see [Retirement of Global Personal Access Tokens in Azure DevOps](https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops/). The PAT rotation instructions below still work today (2026-07-22), but on 2026-12-01 the token stops working regardless of its own expiration. Migration to Microsoft Entra ID federated auth (`azure/login@v2` + `vsce publish --azure-credential`) is tracked in issue [#180](https://github.com/miguelcolmenares/css-js-minifier/issues/180). Once that lands, this section is replaced with the Entra setup steps and `VSCE_PAT` is deleted from the repository secrets.
+The workflow publishes to the Visual Studio Marketplace with **trusted publishing**, over GitHub OIDC. There is **no token to create or rotate**, and no repository secret. This replaced the `VSCE_PAT` secret, because Microsoft retired global Azure DevOps Personal Access Tokens on 2026-12-01 ([announcement](https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops/)) and ours was a global one. The migration is tracked in [#180](https://github.com/miguelcolmenares/css-js-minifier/issues/180).
 
-> **🔥 CRITICAL: If the migration in [#180](https://github.com/miguelcolmenares/css-js-minifier/issues/180) is not merged before 2026-12-01, do not attempt a release.** The publish step will fail after the tag is created, placing the release in the same broken state described in "Publish fails after tag was created". Complete the Entra migration first.
+How it works: `vsce publish --oidc` asks GitHub Actions for an OIDC token whose audience is `marketplace.visualstudio.com`, and exchanges it at the Marketplace for a publishing credential that lives up to 15 minutes. The exchange only works when a policy on the publisher names this repository and this workflow file. `vsce` never falls back to a PAT if the exchange fails. Both `preflight` and `publish` in `release.yml` need `id-token: write` for this.
 
-The workflow reads the PAT from `secrets.VSCE_PAT`. To create or rotate it:
+The policy is registered by the owner of the `miguel-colmenares` publisher, at <https://marketplace.visualstudio.com/manage/publishers/miguel-colmenares> → **Trusted Publishing** tab → **Create**:
 
-1. Sign in at <https://dev.azure.com> with the account that owns the `miguel-colmenares` Marketplace publisher.
-2. User Settings → Personal Access Tokens → **New Token**.
-3. Configure:
-   - **Name**: `VS Code Marketplace — miguel-colmenares (GitHub Actions)`
-   - **Organization**: **All accessible organizations** (do NOT scope to a single org — Marketplace lookups fail otherwise; this is precisely the setting Microsoft is retiring, hence the deadline above).
-   - **Scopes**: Custom defined → **Marketplace (Manage)**.
-   - **Expiration**: 1 year (the maximum allowed).
-4. Copy the token immediately (it is shown only once).
-5. In GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
-   - **Name**: `VSCE_PAT`
-   - **Secret**: paste the PAT verbatim, no wrapping quotes.
+| Field | Value |
+| --- | --- |
+| Provider | GitHub Actions |
+| Repository owner | `miguelcolmenares` |
+| Repository | `css-js-minifier` |
+| Workflow | `release.yml` |
+
+**The registered workflow filename is load-bearing.** The policy matches the workflow that runs the job, so it must stay `release.yml`. Do not rename that file, and do not move the `publish` job into another workflow, without creating a new policy first. For the same reason a separate workflow cannot be used to check the policy: it would present a different file name and be refused. The preflight in `release.yml` does that check.
+
+The policy cannot be read back from the repository. If it is deleted, recreate it with the values above. The Trusted Publishing tab shows "Last used" for it, which is `Never` until the first release that publishes with it.
+
+After the first release that publishes with trusted publishing has succeeded, delete the old `VSCE_PAT` repository secret.
 
 ### 2. Open VSX: namespace and trusted publishing
 
@@ -64,28 +65,12 @@ curl -s -o /dev/null -w '%{http_code}\n' https://open-vsx.org/api/miguel-colmena
 
 `true` and `200` mean the namespace is verified and the extension is active.
 
-### 3. Local tooling (only if you plan to run the emergency fallback)
+## Checking the Marketplace policy (without publishing)
 
-```bash
-npm install -g @vscode/vsce
-```
+There is no standalone workflow for this, because the policy is tied to `release.yml` (see above) and `vsce verify-pat` has no OIDC mode.
 
-## Verifying `VSCE_PAT` any time (without publishing)
-
-Before every release, and any time you rotate the PAT, run the standalone verification workflow. It uses `vsce verify-pat`, which authenticates against the Marketplace API without publishing:
-
-```bash
-# From your local checkout, on any branch (workflow file must exist on master).
-gh workflow run verify-marketplace-auth.yml
-
-# Poll the latest run:
-RUN_ID=$(gh run list --workflow=verify-marketplace-auth.yml --limit 1 --json databaseId --jq '.[0].databaseId')
-gh run watch "$RUN_ID" --exit-status
-```
-
-A green run confirms the PAT is present, unexpired, correctly scoped and matches the `miguel-colmenares` publisher. **No version is burned; the Marketplace state is untouched.**
-
-The release workflow (`Build & Release`) also runs this check in its preflight step, so even if you skip the standalone verification the release is still safe. Running it manually is a fast smoke test after rotating the PAT.
+- The **preflight** job of `release.yml` does the check on every release. It asks GitHub for an OIDC token and exchanges it at the Marketplace, the first half of what `vsce publish --oidc` does, and stops before any upload. It runs before the tag is created, so a broken policy never burns a version.
+- To look at the policy itself, open the **Trusted Publishing** tab of the publisher (link above) and compare it with the table in the prerequisites.
 
 ## The release runbook
 
@@ -116,13 +101,9 @@ The release workflow (`Build & Release`) also runs this check in its preflight s
 
 6. Merge the PR (squash). The 8-target build matrix runs automatically on the PR because `package.json` is in the workflow's path filter.
 
-### Step 2 — Verify `VSCE_PAT` is healthy
+### Step 2 — Check the Marketplace policy
 
-```bash
-gh workflow run verify-marketplace-auth.yml
-```
-
-Wait for the run to complete green. If it fails, rotate the PAT (see [Prerequisites](#1-vsce_pat-repository-secret)) before continuing.
+Open the **Trusted Publishing** tab of the publisher (<https://marketplace.visualstudio.com/manage/publishers/miguel-colmenares>) and confirm that the policy is there and still names `miguelcolmenares/css-js-minifier` and `release.yml`. The preflight of the next step checks it again, so this is only a quick look.
 
 ### Step 3 — Trigger the release workflow
 
@@ -149,18 +130,15 @@ The workflow runs these jobs in order:
    - The `version` input matches `package.json` on `master`.
    - `CHANGELOG.md` has a `## [X.Y.Z]` entry.
    - The tag `vX.Y.Z` does not already exist on `origin`.
-   - `VSCE_PAT` is present.
-   - `vsce verify-pat miguel-colmenares` succeeds.
+   - The Marketplace accepts this workflow for the `miguel-colmenares` publisher (the OIDC token exchange succeeds).
 2. **Build matrix** (~10–15 min). Packages one `.vsix` per target (`darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`, `alpine-x64`, `alpine-arm64`) and runs `scripts/verify-vsix-activation.mjs` against each. The two `alpine-*` targets are built on the glibc Linux runners with `npm ci --libc=musl` and smoke-tested inside a `node:24-alpine` container.
 3. **Tag and release** (~1 min). Re-verifies `master`'s `package.json` hasn't drifted, then creates the annotated tag `vX.Y.Z`, pushes it, and creates the GitHub Release with all eight `.vsix` files attached and auto-generated release notes.
-4. **Publish** (~2 min). Uploads all eight `.vsix` files to the Marketplace via `vsce publish --packagePath dist/*.vsix`.
+4. **Publish** (~2 min). Uploads all eight `.vsix` files to the Marketplace via `vsce publish --oidc --packagePath dist/*.vsix`.
 5. **Publish to Open VSX** (~2 min, `publish-openvsx` job). Starts after tag-and-release, in parallel with Publish, and calls [`publish-openvsx.yml`](../workflows/publish-openvsx.yml). It downloads the `.vsix` files of the release (eight since the Alpine targets, six for older releases; the workflow fails if it finds fewer than six) from the GitHub Release and runs `ovsx publish` once per file, skipping any target already on Open VSX.
 
 If any step in preflight, build or tag-and-release fails, the workflow stops **before** the tag is created. The version number remains available and you can fix the issue and re-run.
 
-If publish fails (e.g. Marketplace outage, PAT revoked mid-run), the tag and GitHub Release stay in place, and users can install manually from the release assets via `code --install-extension` while the maintainer investigates. Re-running just the publish job is not currently supported — a manual `vsce publish` from the maintainer's machine using the already-attached `.vsix` files is the recovery path (see [Emergency procedures](#emergency-procedures) below).
-
-> **Note:** If the `.vsix` files are missing from the GitHub Release, rebuild them locally with `vsce package --target <platform>` for each of the eight targets before running the emergency publish steps.
+If publish fails (e.g. Marketplace outage, policy removed mid-run), the tag and GitHub Release stay in place, and users can install manually from the release assets via `code --install-extension` while the maintainer investigates. To publish again, repair the cause and use **Re-run failed jobs** on the run (see [Emergency procedures](#emergency-procedures) below). There is no local publish: trusted publishing works only from GitHub Actions.
 
 ### Step 5 — Verify publication
 
@@ -196,9 +174,17 @@ Open a follow-up PR that adds `## [X.Y.Z] - YYYY-MM-DD` at the top of `CHANGELOG
 
 The tag was created by a previous run and cannot be reused (immutability policy). Bump `package.json` to the next available version on a new PR, merge, and dispatch with the new number.
 
-### Preflight fails on `vsce verify-pat`
+### Preflight fails on the Marketplace policy check
 
-The PAT is expired, has the wrong scope, or does not belong to the `miguel-colmenares` publisher. Rotate the PAT (see [Prerequisites](#1-vsce_pat-repository-secret)) and re-dispatch. **No tag was created**, so nothing is burned.
+The step is named "Verify the Marketplace trusted publishing policy accepts this workflow". The log says either that GitHub gave no OIDC token, or that the Marketplace refused the exchange with an HTTP status.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `GitHub did not provide an OIDC token` | The job lost `id-token: write`. | Restore the permission on the `preflight` job. |
+| The Marketplace refused the exchange (HTTP 401 or 403) | There is no policy, or it names another repository, owner or workflow file. `release.yml` was renamed. | Open the Trusted Publishing tab and fix or recreate the policy (see the prerequisites). |
+| Any other HTTP status | A Marketplace outage or a change in its API. | Wait and re-dispatch. If it persists, read the response message in the log. |
+
+**No tag was created**, so nothing is burned. Re-dispatch with the same version.
 
 ### Build matrix fails on a specific platform
 
@@ -212,8 +198,8 @@ Look at the failing job's log. Common causes:
 
 The tag and GitHub Release are in place; the Marketplace is missing the version. Recovery:
 
-1. Investigate the failure (`vsce publish` output is in the job log). If it's a transient Marketplace error, wait and re-run manually (see [Emergency procedures](#emergency-procedures)).
-2. If the PAT was revoked mid-run, rotate it, then run the emergency manual publish using the `.vsix` files from the GitHub Release.
+1. Investigate the failure (`vsce publish` output is in the job log). If it's a transient Marketplace error, wait and re-run the failed job (see [Emergency procedures](#emergency-procedures)).
+2. If the policy was removed mid-run, recreate it (see the prerequisites), then re-run the failed job as described in [Emergency procedures](#emergency-procedures).
 3. Do **not** try to re-cut the release under a different tag — the tag/release pair is immutable and users may already have installed from the GitHub assets.
 
 ### Publish to Open VSX fails
@@ -242,29 +228,19 @@ A token is never the cause any more: there is no `OVSX_PAT`. If one is ever adde
 
 ## Emergency procedures
 
-### Manual publish from a local machine
+### Publish again after a failed publish step
 
-Use this only when the workflow's publish step failed and you cannot re-run it (e.g. GitHub Actions outage, or Marketplace requires interactive confirmation). It assumes the tag and GitHub Release already exist.
+Trusted publishing works only from GitHub Actions, so there is no local equivalent of the workflow's publish step. A global PAT no longer works since 2026-12-01.
 
-```bash
-# 1. Authenticate vsce locally with a fresh PAT.
-export VSCE_PAT=<your-pat>
+1. First repair the cause: check the policy (see the prerequisites) and the job log.
+2. Then use **Re-run failed jobs** on the failed `Build & Release` run in the Actions tab. The `publish` job asks GitHub for a new OIDC token on each attempt. This path has not been tested yet; if it does not work, say so here.
+3. Check which targets the Marketplace already has before retrying. A version that already landed is refused as a duplicate, and this has not been tested with a partial upload.
 
-# 2. Download all the .vsix files from the GitHub Release.
-mkdir -p /tmp/release-X.Y.Z
-gh release download vX.Y.Z --repo miguelcolmenares/css-js-minifier --dir /tmp/release-X.Y.Z --pattern '*.vsix'
+If GitHub Actions itself is down, wait for it. A manual publish from a laptop would need a PAT, and no PAT route has been tried since the global ones were retired, so none is documented.
 
-# 3. Publish them all in one shot.
-cd /tmp/release-X.Y.Z
-npx @vscode/vsce publish --packagePath *.vsix
-```
+### Revoking trusted publishing
 
-### Rotating a compromised PAT
-
-1. Revoke the PAT at <https://dev.azure.com> immediately.
-2. Create a fresh PAT (see [Prerequisites](#1-vsce_pat-repository-secret)).
-3. Update the `VSCE_PAT` secret in the repository.
-4. Run `gh workflow run verify-marketplace-auth.yml` to confirm the new PAT works.
+If the policy must be revoked, delete it in the Trusted Publishing tab of the publisher, then create it again with the values in the prerequisites. Nothing else needs rotating: there is no token and no repository secret.
 
 ### Unpublishing (extreme caution)
 
@@ -283,13 +259,12 @@ The tag and GitHub Release remain untouched by unpublishing — they must be dea
 ## Reference
 
 - [`.github/workflows/release.yml`](../workflows/release.yml) — the release workflow.
-- [`.github/workflows/verify-marketplace-auth.yml`](../workflows/verify-marketplace-auth.yml) — the standalone PAT check.
 - [`.github/workflows/publish-openvsx.yml`](../workflows/publish-openvsx.yml) — the Open VSX publish, called by the release and dispatchable alone.
 - [`AGENTS.md`](../../AGENTS.md) — agent-oriented summary of the release flow and Husky hooks.
 - [`CONTRIBUTING.md`](../../CONTRIBUTING.md) — contributor onboarding and CI matrix explanation.
 - [VS Code Extension Publishing Guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)
 - [vsce CLI documentation](https://github.com/microsoft/vscode-vsce)
-- [Azure DevOps PAT management](https://dev.azure.com)
+- [Trusted publishing in vsce](https://github.com/microsoft/vscode-vsce)
 - [Marketplace Publisher Portal](https://marketplace.visualstudio.com/manage)
 - [Open VSX: Publishing Extensions](https://github.com/eclipse/openvsx/wiki/Publishing-Extensions)
 - [`ovsx` CLI](https://github.com/eclipse/openvsx/blob/master/cli/README.md)

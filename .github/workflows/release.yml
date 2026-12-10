@@ -10,9 +10,10 @@ name: Build & Release
 #
 # 2. `workflow_dispatch` → the maintainer manually cuts a release. The tag,
 #    the GitHub Release and the Marketplace and Open VSX publishes all happen from inside
-#    this workflow, gated on a preflight that includes `vsce verify-pat`.
-#    This guarantees that a tag is NEVER created if the PAT is expired or
-#    the version metadata is inconsistent — which, combined with the tag
+#    this workflow, gated on a preflight that checks the Marketplace trusted
+#    publishing policy (OIDC, no stored token).
+#    This guarantees that a tag is NEVER created if the policy no longer
+#    accepts this workflow or the version metadata is inconsistent — which, combined with the tag
 #    immutability ruleset, means we can't burn a version on GitHub while
 #    failing to reach the Marketplace.
 #
@@ -47,9 +48,14 @@ jobs:
   preflight:
     # Only runs on workflow_dispatch. On pull_request it is skipped and the
     # `build` job's `if:` picks that up so PR validation still runs.
-    name: Preflight — validate version, changelog and VSCE_PAT
+    name: Preflight — validate version, changelog and Marketplace trusted publishing
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      # Lets the job ask GitHub for an OIDC token for the Marketplace. Without it
+      # ACTIONS_ID_TOKEN_REQUEST_URL is not set and the check below fails.
+      id-token: write
     outputs:
       version: ${{ steps.parse.outputs.version }}
       tag: ${{ steps.parse.outputs.tag }}
@@ -116,35 +122,63 @@ jobs:
           fi
           echo "Tag ${tag} does not exist yet."
 
-      - name: Install dependencies (for vsce)
-        run: npm ci
-
-      - name: Verify VSCE_PAT is present
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        # Empty PAT would make `vsce verify-pat` prompt interactively and
-        # hang the runner. Fail fast with a clear message pointing at the
-        # secrets UI.
-        run: |
-          if [ -z "${VSCE_PAT:-}" ]; then
-            echo "::error::VSCE_PAT secret is not configured on this repository."
-            echo "::error::Add it under Settings → Secrets and variables → Actions → New repository secret."
-            echo "::error::The value must be a PAT from https://dev.azure.com with 'Marketplace (Manage)' scope for publisher 'miguel-colmenares'."
-            exit 1
-          fi
-          echo "VSCE_PAT is present (length: ${#VSCE_PAT})."
-
-      - name: Verify VSCE_PAT is still valid and scoped correctly
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        # `vsce verify-pat` authenticates against the Marketplace API without
-        # publishing anything. If it succeeds we know the token is not
-        # expired, the scope is correct, and the publisher name matches. If
-        # it fails we exit BEFORE any tag or GitHub Release is created, so
-        # nothing gets burned on GitHub for a broken PAT.
+      - name: Verify the Marketplace trusted publishing policy accepts this workflow
+        # `vsce verify-pat` has no OIDC mode, so this step does the first half of
+        # what `vsce publish --oidc` does and stops before any upload:
+        #   1. ask GitHub for an OIDC token whose audience is the Marketplace;
+        #   2. exchange it at the Marketplace for a short-lived publishing credential.
+        # The exchange only succeeds when a trusted publishing policy on the
+        # `miguel-colmenares` publisher names this repository and this workflow
+        # file (release.yml). The credential is masked and never used. If this
+        # fails we exit BEFORE any tag or GitHub Release is created, so nothing
+        # gets burned on GitHub for a missing or changed policy.
         run: |
           set -euo pipefail
-          npx --package=@vscode/vsce -- vsce verify-pat miguel-colmenares
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::GitHub did not provide an OIDC token. The job needs 'permissions: id-token: write'."
+            exit 1
+          fi
+
+          oidc_token=$(curl -sS --fail-with-body \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=marketplace.visualstudio.com" | jq -r '.value // empty')
+          if [ -z "$oidc_token" ]; then
+            echo "::error::GitHub returned no OIDC token."
+            exit 1
+          fi
+          echo "::add-mask::${oidc_token}"
+
+          response="${RUNNER_TEMP}/marketplace-exchange.json"
+          status=$(curl -sS -o "$response" -w '%{http_code}' -X POST \
+            -H "Accept: application/json" \
+            -H "Content-Type: application/json" \
+            -H "User-Agent: vsce" \
+            -H "Authorization: FederatedToken ${oidc_token}" \
+            -d '{"publisherName":"miguel-colmenares"}' \
+            "https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1")
+
+          if [ "$status" != "200" ]; then
+            echo "::error::The Marketplace refused the OIDC token exchange (HTTP ${status})."
+            echo "::error::Check the trusted publishing policy at https://marketplace.visualstudio.com/manage/publishers/miguel-colmenares (Trusted Publishing tab): repository miguelcolmenares/css-js-minifier, workflow release.yml."
+            # The body of an error response holds a message, never a credential.
+            jq -r '.message // .' "$response" 2>/dev/null || true
+            rm -f "$response"
+            exit 1
+          fi
+
+          # Mask the credential before anything else can print it, then discard it.
+          credential=$(jq -r '.credential // empty' "$response")
+          if [ -n "$credential" ]; then echo "::add-mask::${credential}"; fi
+          rm -f "$response"
+          if [ -z "$credential" ]; then
+            echo "::error::The Marketplace answered 200 but returned no credential."
+            exit 1
+          fi
+          echo "The Marketplace accepted this workflow for publisher miguel-colmenares."
+
+      - name: Install dependencies (for vsce)
+        run: npm ci
 
   build:
     name: Build ${{ matrix.target }}
@@ -342,6 +376,8 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
+      # `vsce publish --oidc` asks GitHub for an OIDC token for the Marketplace.
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -366,23 +402,23 @@ jobs:
         run: ls -lh dist/
 
       - name: Publish all .vsix files to VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
         # `vsce publish --packagePath` accepts any number of pre-built .vsix
         # files and uploads each one. The Marketplace uses the `--target`
         # baked into each .vsix by the packaging step (see the `build` job)
-        # to serve the right binary per platform. Preflight already ran
-        # `vsce verify-pat` in this workflow, so authentication failures
-        # here would indicate the PAT was revoked mid-run — extremely
-        # unlikely but not impossible. Fails fast in that case; the tag
-        # and GitHub Release remain, so users can install manually via
-        # `code --install-extension` from the release assets while the PAT
-        # is being rotated.
+        # to serve the right binary per platform. `--oidc` makes vsce use
+        # Marketplace trusted publishing: it gets an OIDC token from GitHub and
+        # exchanges it for a credential that lives up to 15 minutes, so no
+        # token is stored anywhere. vsce never falls back to a PAT if that
+        # fails. Preflight already did the same exchange in this workflow, so a
+        # failure here would mean the policy was removed mid-run, which is very
+        # unlikely. It fails fast in that case; the tag and GitHub Release
+        # remain, so users can install manually via `code --install-extension`
+        # from the release assets while the policy is repaired.
         run: |
           set -euo pipefail
           count=$(find dist -maxdepth 1 -name '*.vsix' -type f | wc -l | tr -d ' ')
           echo "Publishing $count .vsix files to Marketplace..."
-          npx vsce publish --packagePath dist/*.vsix
+          npx vsce publish --oidc --packagePath dist/*.vsix
 
   # Open VSX (VSCodium, Theia, Gitpod, ...) gets the same .vsix files as the Marketplace, taken from
   # the GitHub Release. It only needs the tag-and-release job, not the Marketplace publish, so a failure
