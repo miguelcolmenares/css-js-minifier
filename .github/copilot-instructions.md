@@ -173,19 +173,19 @@ Releases are cut via `workflow_dispatch` from `.github/workflows/release.yml`. D
 2. Add `## [X.Y.Z] - YYYY-MM-DD` heading to `CHANGELOG.md`.
 3. Commit both in the same commit. Convention: `chore: Release version X.Y.Z`.
 4. Open PR → get the 8-target matrix green → squash-merge.
-5. (Optional) `gh workflow run verify-marketplace-auth.yml` to confirm the `VSCE_PAT` is healthy. Open VSX needs no secret: it publishes with trusted publishing (OIDC) and is not checked in preflight.
+5. The Marketplace and Open VSX both publish with trusted publishing (OIDC), so there is no token or secret. The Marketplace policy is checked in preflight; Open VSX is not.
 6. `gh workflow run release.yml -f version=X.Y.Z` and watch the run.
 
 #### Prohibitions
 
-- Never run `vsce publish` locally (except the emergency-fallback scenario in the publishing instructions).
+- Never run `vsce publish` locally. Marketplace trusted publishing works only from GitHub Actions (see "Publish again after a failed publish step" in the publishing instructions).
 - Never push a `v*` tag by hand.
 - Never delete/re-tag an existing `v*` (the ruleset blocks it; the fix is always "bump to the next version").
 - Never turn the `publish-openvsx` dispatch into a reusable-workflow call, and never rename `publish-openvsx.yml`. The Open VSX trusted publisher is registered against that filename and matched on the OIDC `workflow_ref` claim, which names the *calling* workflow under `workflow_call`.
 
 #### Background (rationale & pipeline details)
 
-Two invariants drive this design: (1) the repository ruleset makes `refs/tags/v*` immutable, and (2) the `VSCE_PAT` expires after at most 1 year. The workflow validates the PAT via `vsce verify-pat` **before** creating the tag, so a broken token never burns a version number.
+Two invariants drive this design: (1) the repository ruleset makes `refs/tags/v*` immutable, and (2) the Marketplace trusted publishing policy can be deleted or stop matching without a commit to blame. The preflight does the OIDC token exchange with the Marketplace **before** creating the tag (`vsce verify-pat` has no OIDC mode), so a broken policy never burns a version number. The policy names `release.yml`, so never rename that file.
 
 See [`AGENTS.md`](../AGENTS.md) for the full agent-oriented reference and [`.github/instructions/publish-update-extension.instructions.md`](instructions/publish-update-extension.instructions.md) for the human runbook.
 
@@ -193,10 +193,10 @@ See [`AGENTS.md`](../AGENTS.md) for the full agent-oriented reference and [`.git
 
 ```text
 gh workflow run release.yml -f version=X.Y.Z
-  ├─ preflight       — version match, changelog entry, tag unused, vsce verify-pat
+  ├─ preflight       — version match, changelog entry, tag unused, Marketplace OIDC token exchange
   ├─ build (× 8)     — matrix packages one .vsix per target + activation smoke test
   ├─ tag-and-release — creates annotated tag, pushes it, creates GitHub Release
-  ├─ publish         — vsce publish --packagePath dist/*.vsix (VS Code Marketplace)
+  ├─ publish         — vsce publish --oidc --packagePath dist/*.vsix (VS Code Marketplace)
   └─ publish-openvsx — dispatches publish-openvsx.yml → `ovsx publish --trusted-publishing` (Open VSX, independent of publish)
 ```
 
