@@ -184,10 +184,10 @@
 		"@types/node": "^26.6.11",
 		"@types/sinon": "^22.0.1",
 		"@types/vscode": "^1.146.0",
-		"@typescript-eslint/eslint-plugin": "^8.74.0",
+		"@typescript-eslint/eslint-plugin": "^8.75.0",
 		"@typescript-eslint/parser": "^8.65.0",
 		"@vscode/l10n-dev": "^0.0.35",
-		"@vscode/test-cli": "^0.0.15",
+		"@vscode/test-cli": "^0.0.16",
 		"@vscode/test-electron": "^3.1.0",
 		"@vscode/vsce": "^4.1.1",
 		"eslint": "^9.39.5",
@@ -230,6 +230,6 @@
 	"dependencies": {
 		"detect-libc": "^2.1.2",
 		"lightningcss": "^1.33.0",
-		"oxc-minify": "^0.161.0"
+		"oxc-minify": "^0.162.0"
 	}
 }
