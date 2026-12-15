@@ -14,7 +14,7 @@ This is the short entry file: what the project is, the commands that run and the
 - **Entry point:** `src/extension.ts` → `src/commands/*` → `src/services/*` → `src/services/strategies/{localCssMinifier,localJsMinifier}.ts`.
 - **i18n:** two-layer system (`package.nls.*.json` for static contributions, `l10n/bundle.l10n.*.json` for runtime strings). Seven languages. See [`docs/INTERNATIONALIZATION.md`](docs/INTERNATIONALIZATION.md).
 - **Test framework:** VS Code extension test runner (Mocha under the hood). Test suites live under `src/test/`.
-- **Package size:** about 6 to 7 MB per `.vsix`, dominated by the native bindings. See `.vscodeignore`.
+- **Package size:** about 6 to 13 MB per target (linux largest), dominated by the native bindings. See `.vscodeignore`.
 
 ## Docs to read on demand
 
@@ -44,7 +44,6 @@ Folder: [`.github/agent-docs/`](.github/agent-docs/).
 - ❌ Do **not** run `ovsx publish` locally. If `publish-openvsx` fails, fix the cause and dispatch `publish-openvsx.yml` for the same version; it skips targets that are already published. A local publish would also need a token, which is exactly what trusted publishing removed.
 - ❌ Do **not** set `OVSX_PAT` anywhere in `publish-openvsx.yml`. `ovsx` reads that variable itself and a token takes precedence over trusted publishing, so one left in the environment silently disables OIDC.
 - ❌ If the tag-and-release job succeeds but publish fails, re-running the failed job in the Actions tab is the first recovery step (not tested yet with trusted publishing, see `publish-update-extension.instructions.md`). Do NOT create a new tag for the same version.
-- ❌ Do **not** push tags manually. `pre-push` will block you.
 - ❌ Do **not** try to delete or re-tag a `v*` — the ruleset blocks it and the fix is always "bump to the next version".
 - ❌ Do **not** add a `push: tags: v*` trigger back to `release.yml`. It defeats the purpose of preflight-gated tag creation.
 - ❌ Do **not** use `git commit --amend --no-edit` on a tagged commit — the tag now points to an old sha.
@@ -52,9 +51,8 @@ Folder: [`.github/agent-docs/`](.github/agent-docs/).
 
 ### Pre-Commit Testing
 
-- **CRITICAL**: Always run "Test: Run All Tests" before committing/pushing changes
+- **CRITICAL**: Run `npm test` before every commit and push
 - **Validates**: TypeScript compilation, webpack build, ESLint rules, and all extension functionality
-- **Test Suite**: 52 comprehensive tests covering all minification scenarios and edge cases
 - **Never commit**: Code that fails tests, has compilation errors, or doesn't pass linting
 
 ## GitHub CLI Commands
@@ -95,4 +93,4 @@ meaning silently, and the config says so rule by rule.
 - **Never introduce a shortcut that bypasses the release preflight.** The preflight exists because tag immutability + a changed or deleted Marketplace policy are a real footgun combination.
 - **Never commit / push secrets.** There is no publishing token to protect: Marketplace and Open VSX both use trusted publishing (OIDC).
 
-**Last updated:** 2026-11-05 (Open VSX namespace verified; publishing there moved to trusted publishing, so `release.yml` dispatches `publish-openvsx.yml` instead of calling it).
+**Last updated:** 2026-12-14 (split into this short entry file and the on-demand docs in `.github/agent-docs/`; the test rule now names `npm test`).

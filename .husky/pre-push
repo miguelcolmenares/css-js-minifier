@@ -7,7 +7,7 @@
 # could burn a version number if the workflow later refused to publish.
 #
 # See `.github/instructions/publish-update-extension.instructions.md`
-# and `AGENTS.md` for the full release runbook.
+# and `.github/agent-docs/release.md` for the full release runbook.
 #
 # Bypass with `git push --no-verify` if you genuinely need to (e.g. you
 # are pushing a non-`v*` tag, or you are the maintainer intentionally

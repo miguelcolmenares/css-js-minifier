@@ -1,6 +1,6 @@
 # Package Size Optimization
 
-Read this when you add an asset, touch `.vscodeignore` or check the package size. The sizes below are as the old Copilot guide recorded them. [`AGENTS.md`](../../AGENTS.md) gives a different size for a `.vsix` (about 6 to 7 MB, dominated by the native bindings), so check with `vsce package` before relying on either.
+Read this when you add an asset, touch `.vscodeignore` or check the package size. The sizes below are as the old Copilot guide recorded them. [`AGENTS.md`](../../AGENTS.md) gives a different size for a `.vsix` (about 6 to 13 MB per target, dominated by the native bindings), so check with `vsce package` before relying on either. The 47 KB figures in this file predate the native modules, and the current size is the one in `AGENTS.md`.
 
 ## Current Optimized State
 

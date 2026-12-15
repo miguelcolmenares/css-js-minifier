@@ -49,7 +49,7 @@ Installed via `npm ci` (the `prepare` script runs `husky`). Located in `.husky/`
 | `commit-msg` | Enforces Conventional Commit format on the subject line | `git commit --no-verify` |
 | `pre-push` | Refuses to push any `refs/tags/v*` (release tags must come from the workflow) | `git push --no-verify` — use only when explicitly recovering from an outage |
 
-If you need to disable Husky entirely for a single command (e.g. inside a container that doesn't have Node), prepend `HUSKY=0`:
+If you need to disable Husky entirely for a single command (e.g. inside a container that doesn't have Node), prepend `HUSKY=0` (use only in containers/CI):
 
 ```bash
 HUSKY=0 git commit -m "chore: emergency commit"

@@ -64,6 +64,7 @@ If you add a new native dependency, update both `.vscodeignore` (to whitelist th
 - It never checks out PR code and passes nothing PR-controlled into a shell. Keep it that way: it runs from `master` with a write token.
 - A merge made with `GITHUB_TOKEN` does not start the workflows that have a `push` to `master` trigger (GitHub starts no workflow from that token's events, except `workflow_dispatch`). So after every real merge the job dispatches `master.yml`, `test-vscode-minimum.yml` and `test-vscode-stable.yml` on `master`, plus `docs.yml` when the merged PR changed `site/**`, `docs/**`, `examples/**`, `README.md`, `CHANGELOG.md` or `docs.yml`. Insiders is left to its daily run. The dispatch is skipped when `master` already moved past the merge commit, and a failed dispatch is only a warning. This is why the job has `actions: write` (job level only, never workflow level). **Do not rename the jobs of those workflows** (`Test on ubuntu-latest` is a required check), and keep `workflow_dispatch` in their `on:` block, or the dispatch fails with a warning and `master` goes untested after an auto-merge.
 - `gh workflow run auto-merge-dependabot.yml -f pr_number=N` is a dry run (it only reports). Add `-f dry_run=false` to really merge.
+- **Critical**: Monitor auto-merged PRs and manual intervention available if needed
 
 ## Minimum VS Code version policy
 
@@ -85,5 +86,3 @@ The floor is a minimum, not a maximum: newer VS Code versions keep working, and 
 
 - **CodeQL**: Automated security scanning runs on push, PRs, and weekly schedule
 - **Dependabot**: Monitors for security vulnerabilities in dependencies
-
-- **Critical**: Monitor auto-merged PRs and manual intervention available if needed

@@ -8,8 +8,8 @@ name: Auto-merge Dependabot PRs
 # "Everything is green" means `mergeable_state == clean`: every check, required or not, has
 # finished and passed. That is deliberately stricter than GitHub's native auto-merge, which only
 # waits for the required checks. The build matrix of `Build & Release` and the VS Code version
-# tests are path filtered and therefore cannot be required (see AGENTS.md), but a red release
-# build must still stop the merge.
+# tests are path filtered and therefore cannot be required (see
+# .github/agent-docs/ci-and-automation.md), but a red release build must still stop the merge.
 #
 # Testing master after the merge
 # ==============================

@@ -12,7 +12,7 @@ Read this when you dispatch, change or diagnose a release, bump a version, or to
    ├─ build matrix    — 8 targets, .vsix per target, activation smoke test
    ├─ tag-and-release — annotated tag pushed, GitHub Release with .vsix assets
    ├─ publish         — vsce publish --oidc --packagePath dist/*.vsix     (VS Code Marketplace)
-   └─ publish-openvsx — dispatches publish-openvsx.yml, which runs ovsx publish (Open VSX, OIDC)
+   └─ publish-openvsx — dispatches publish-openvsx.yml, which runs `ovsx publish --trusted-publishing` (Open VSX, OIDC)
 ```
 
 `publish` and `publish-openvsx` both start after `tag-and-release` and are independent: a failure on one registry never blocks the other.
