@@ -154,7 +154,7 @@ If publish fails (e.g. Marketplace outage, policy removed mid-run), the tag and 
 
 ## Local safety nets (Husky hooks)
 
-The repository ships with Husky-managed Git hooks that catch common mistakes locally, before they turn into CI failures or burned tag versions. See [`AGENTS.md`](../../AGENTS.md#git-hooks-husky) for the full list, including the reasoning behind the "no `pre-tag`" design choice. The ones relevant to publishing:
+The repository ships with Husky-managed Git hooks that catch common mistakes locally, before they turn into CI failures or burned tag versions. See [`repository-rules.md`](../agent-docs/repository-rules.md#git-hooks-husky) for the full list, including the reasoning behind the "no `pre-tag`" design choice. The ones relevant to publishing:
 
 - **`pre-push`** — refuses to push any `refs/tags/v*` from a local machine. Tags belong to the release workflow. If you need to release, dispatch `release.yml` instead.
 - **`pre-commit`** — runs `npm run lint` on the whole `src/` tree, and if the commit changes `package.json` version, requires `CHANGELOG.md` to be staged in the same commit with a matching `## [X.Y.Z]` heading. This mirrors the workflow's preflight check exactly, so a bump commit that passes locally is guaranteed to pass in CI.
@@ -260,7 +260,7 @@ The tag and GitHub Release remain untouched by unpublishing — they must be dea
 
 - [`.github/workflows/release.yml`](../workflows/release.yml) — the release workflow.
 - [`.github/workflows/publish-openvsx.yml`](../workflows/publish-openvsx.yml) — the Open VSX publish, called by the release and dispatchable alone.
-- [`AGENTS.md`](../../AGENTS.md) — agent-oriented summary of the release flow and Husky hooks.
+- [`AGENTS.md`](../../AGENTS.md) — the short agent entry file, with the hard rules for releases; [`release.md`](../agent-docs/release.md) and [`repository-rules.md`](../agent-docs/repository-rules.md) hold the release flow and the Husky hooks.
 - [`CONTRIBUTING.md`](../../CONTRIBUTING.md) — contributor onboarding and CI matrix explanation.
 - [VS Code Extension Publishing Guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)
 - [vsce CLI documentation](https://github.com/microsoft/vscode-vsce)

@@ -27,7 +27,7 @@ For people who change the extension, its tests or its translations.
 - **[Main README](../README.md)**: the short overview of the extension.
 - **[CHANGELOG](../CHANGELOG.md)**: version history.
 - **[CONTRIBUTING](../CONTRIBUTING.md)**: contributor onboarding, PR checklist, branch protection.
-- **[AGENTS.md](../AGENTS.md)**: agent-oriented reference (release flow, git hooks, ruleset, cross-platform CI matrix).
+- **[AGENTS.md](../AGENTS.md)**: the short entry file for coding agents (hard rules, commands), with links to the release flow, git hooks, ruleset and cross-platform CI matrix in `.github/agent-docs/`.
 - **[Publishing runbook](../.github/instructions/publish-update-extension.instructions.md)**: maintainer-only release runbook.
 
 ## How the site is built
