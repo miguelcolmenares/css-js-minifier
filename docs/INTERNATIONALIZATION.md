@@ -451,7 +451,7 @@ Update the language support table in:
 
 - `README.md` - Add Italian flag and name
 - `docs/INTERNATIONALIZATION.md` - Add to supported languages table
-- `.github/copilot-instructions.md` - Add to language list
+- `.github/agent-docs/i18n.md` - Add to language list
 
 #### Step 8: Update CHANGELOG
 
